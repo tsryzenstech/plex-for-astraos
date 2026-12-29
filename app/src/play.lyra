@@ -14,7 +14,7 @@ func play_(m, from) {
     if part?.key == none { throw t("The server has no file for this") }
     music.pause()
     let at = from ?? ((f.viewOffset ?? 0) / 1000)
-    if player_ != none { report("stopped") }
+    if player_ != none and not player_.over { report("stopped") }
     player_ = [m: f, part: part, session: uuid(), q: near ? me_.quality : me_.far, told: 0, over: false]
     roll(at)
 }
@@ -23,6 +23,7 @@ func roll(at) {
     let p = player_; let q = QUALITIES.find({ it[0] == p.q }) ?? QUALITIES[0]; idle = 0
     if q[0] == "0" { player.load(file(p.part.key), at) }
     else { player.load(base + "/video/:/transcode/universal/start.m3u8" + query([path: "/library/metadata/" + p.m.ratingKey, protocol: "hls", mediaIndex: 0, partIndex: 0, fastSeek: 1, directPlay: 0, directStream: 1, copyts: 1, videoQuality: 100, videoResolution: q[2], maxVideoBitrate: q[0], subtitles: "auto", session: p.session, "X-Plex-Session-Identifier": p.session, "X-Plex-Client-Identifier": me_.client, "X-Plex-Product": "Plex (for astraOS)", "X-Plex-Platform": "Linux", "X-Plex-Token": key_]), at) }
+    player.paused = false      // the player says it only when it changes
     if q[0] == "0" { spawn { try { words_(p) } catch e { print("subtitles: " + str(e).split("?").first) } } }
 }
 /// Subtitles that lie beside the film: the player takes them only from a file of this app.
@@ -30,7 +31,7 @@ func words_(p) {
     let l = (p.part.Stream ?? []).filter({ it.streamType == 3 and it.key != none }); if l.empty { return }
     if files.exists("app:subtitles") { files.delete("app:subtitles") }
     for i, s in l {
-        let kind = s.codec in ["ass", "ssa", "vtt"] ? s.codec : "srt"; let to = "app:subtitles/" + str(i + 1) + " " + (s.extendedDisplayTitle ?? s.displayTitle ?? "").replace("/", "-").slice(0, 60) + "." + (s.languageTag ?? "und") + "." + kind
+        let kind = s.codec in ["ass", "ssa", "vtt"] ? s.codec : "srt"; let to = "app:subtitles/" + str(i + 1) + "/" + (s.extendedDisplayTitle ?? s.displayTitle ?? "").replace("/", "-").slice(0, 60) + "." + kind
         http.save(file(s.key), to: to)
         for n in 0..20 { if player.length > 0 { break }; sleep(0.5) }
         if player_ != p { return }
@@ -39,7 +40,7 @@ func words_(p) {
 }
 func quality(q) { let at = player.pos; if player_.q != "0" { tell_("/video/:/transcode/universal/stop", [session: player_.session]) }; player_.q = q; player_.session = uuid(); if near { me_.quality = q } else { me_.far = q }; roll(at) }
 func report(s) { let p = player_; if p == none { return }; p.told = now(); tell_("/:/timeline", [ratingKey: p.m.ratingKey, key: "/library/metadata/" + p.m.ratingKey, state: s, time: floor(player.pos * 1000), duration: p.m.duration ?? floor(player.length * 1000), "X-Plex-Session-Identifier": p.session]) }
-func shut() { if player_ == none { return }; if player_.q != "0" { tell_("/video/:/transcode/universal/stop", [session: player_.session]) }; let m = player_.m; let at = player.pos; report("stopped"); player.stop(); player_ = none; if win.little != none { try win.little() }; tiny_ = false; for s in shelves { for x in s.list { if x.ratingKey == m.ratingKey { x.viewOffset = floor(at * 1000) } } }; spawn { sleep(0.6); let p = here(); if p.kind == "item" { load_(p) } else if p.kind == "home" { loadHome() } } }
+func shut() { if player_ == none { return }; if player_.q != "0" { tell_("/video/:/transcode/universal/stop", [session: player_.session]) }; let m = player_.m; let at = player_.over ? 0 : player.pos; if not player_.over { report("stopped") }; player.stop(); player_ = none; if win.little != none { try win.little() }; tiny_ = false; for s in shelves { for x in s.list { if x.ratingKey == m.ratingKey { x.viewOffset = floor(at * 1000) } } }; spawn { sleep(0.6); let p = here(); if p.kind == "item" { load_(p) } else if p.kind == "home" { loadHome() } } }
 /// The one after it in the series, or the first that nobody has seen yet.
 func nextOf(m) {
     if m.type == "episode" { let l = api("/library/metadata/" + m.parentRatingKey + "/children").Metadata ?? []; let i = l.findIndex({ it.ratingKey == m.ratingKey }); if i != none and i + 1 < l.count { return l[i + 1] }
@@ -53,7 +54,7 @@ state tiny_ = false
 func small_() { tiny_ = not tiny_; idle = 3; if tiny_ { let r = player.w > 0 and player.h > 0 ? player.w / player.h : 16 / 9; win.little(420, 420 / r) } else { win.little() } }
 func marker() { let at = player.pos * 1000; return (player_?.m.Marker ?? []).find({ it.type in ["intro", "credits"] and at >= it.startTimeOffset and at < it.endTimeOffset - 2000 }) }
 func tracks_(k) { return player.tracks.filter({ it.type == k }).map({ x in [id: x.id, name: [x.title ?? "", (x.lang ?? "").upper()].filter({ it != "" }).join(" · "), on: x.selected == true] }) }
-func trackName(s) { return s.name == "" ? t("Track {}", s.id) : s.name }
+func trackName(s) { for k in [".srt", ".ass", ".ssa", ".vtt"] { if s.name.ends(k) { return s.name.slice(0, s.name.count - 4) } }; return s.name == "" ? t("Track {}", s.id) : s.name }
 
 component screen_() { let bar = idle < 3 or player.paused; let m = player_.m; let k = marker()
     stack {
@@ -86,7 +87,8 @@ component screen_() { let bar = idle < 3 or player.paused; let m = player_.m; le
 state music = Player()
 state queue_ = []; state nth = 0
 func hear_(l, i) { queue_ = l; tune(i) }
-func tune(i) { if i < 0 or i >= queue_.count { music.stop(); queue_ = []; return }; nth = i; let m = queue_[i]; let k = m.Media?.first?.Part?.first?.key; if k == none { let x = m; spawn { let f = try api("/library/metadata/" + x.ratingKey); let p = f?.Metadata?.first?.Media?.first?.Part?.first?.key; if p != none { music.load(file(p), 0) } else { tune(i + 1) } } } else { music.load(file(k), 0) } }
+func tune(i) { if i < 0 or i >= queue_.count { music.stop(); queue_ = []; return }; nth = i; let m = queue_[i]; let k = m.Media?.first?.Part?.first?.key; if k == none { let x = m; spawn { let f = try api("/library/metadata/" + x.ratingKey); let p = f?.Metadata?.first?.Media?.first?.Part?.first?.key; if p != none { sing(p) } else { tune(i + 1) } } } else { sing(k) } }
+func sing(k) { music.load(file(k), 0); music.paused = false }
 func songOver() { let m = queue_[nth]; if m != none { mark_(m) }; tune(nth + 1) }
 component tuneBar() { let m = queue_[nth]; if m != none {
     row(gap: 13) {

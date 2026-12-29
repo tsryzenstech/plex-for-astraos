@@ -125,7 +125,7 @@ let WHAT = [
     ["Free software", "GNU GPL 3 or later. The icon belongs to Plex, Inc."]]
 component fact(name, words_) { column(gap: 3, align: .start) { text(name, 12.5).weight(600); text(words_, 12.5).color(.text2) }.fillWidth() }
 component infoBody() { column(gap: 14, align: .fill) {
-    row(gap: 14) { appIcon(60).round(14).enter(.pop); column(gap: 2, align: .start) { text("Plex (for astraOS)", 16).weight(650); small(t("Version {}", app.version)); small(t("An unofficial app, not affiliated with {}.", "Plex, Inc.")) } }
+    row(gap: 14) { appIcon(60).round(14).enter(.pop); column(gap: 2, align: .start) { text("Plex (for astraOS)", 16).weight(650); small(t("Version {}", app.version)); small(t("An unofficial app, not affiliated with {}.", "Plex, Inc")) } }
     column(gap: 13, align: .start) { for f in WHAT { fact(t(f[0]), t(f[1])) } }.padding(18, 16).round(14).background(.field).fillWidth()
     for l in [["Source of this app", "https://github.com/tsryzenstech/plex-for-astraos"], ["Plex", "https://www.plex.tv"], ["The interface of Plex", "https://developer.plex.tv"], ["mpv", "https://mpv.io"]] { row(gap: 9) { symbol("arrow-square-out", 16).color(.text2); text(l[0], 13) }.padding(10, 7).round(8).hover().press(0.97).onTap { app.open(l[1]) } }
 } }
