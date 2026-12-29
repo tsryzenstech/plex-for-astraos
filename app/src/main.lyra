@@ -18,6 +18,7 @@ component side_() { let p = trail[1] ?? trail[0]
         if not libs.empty { section("Library") }
         for l in libs { let x = l; sideItem((x.title), symbol: SIGNS[x.type], selected: p.kind == "lib" and p.id == x.key and find == "") { lib(x) }.id(x.key) }
         gap(10); section("Plex")
+        if who != none and people.count > 1 { row(gap: 10) { face(who, 26); column(gap: 0, align: .start) { text((who.name), 13).weight(600).lines(1); small("Change user") }.fillWidth(); symbol("caret-up-down", 13).color(.text3) }.padding(8, 6).round(9).hover().press(0.97).onTap { who_() } }
         if servers.count > 1 { sideItem("Servers", symbol: "hard-drives", selected: false) { net = [state: "servers"] } }
         sideItem("Settings", symbol: "gear-six", selected: p.kind == "settings" and find == "") { trail = [[kind: "home"]]; go_([kind: "settings"]) }
     }
@@ -76,7 +77,7 @@ component episode(e) { row(gap: 16) {
 }.padding(9).round(14).hover().press(0.985).onTap { start_(e) }.context { command("Play", symbol: "play") { start_(e) }; command("Show everything", symbol: "info") { see(e) }; let s = seen_(e); command(s ? "Mark as not seen" : "Mark as seen", symbol: "check") { mark(e, not s) } } }
 component settingsPage() { column(gap: 0, align: .fill) { header("Settings") {}
     scroll { column(gap: 18, align: .fill) {
-        group("Plex") { if who != none { setting("Signed in as") { text((who.name), 13.5).weight(600) } }; setting("Server") { text((net.name ?? ""), 13.5).weight(600) }; setting("The way there") { text(near ? "In the same house" : "Over the internet", 13).color(.text2) } }
+        group("Plex") { if people.count > 1 { setting("User", sub: "Everybody of your Plex Home has their own list and what they have seen.") { row(gap: 9) { if who != none { face(who, 24); text((who.name), 13.5).weight(600) }; button("Change…") { who_() } } }; setting("Ask who is watching when the app opens") { toggle($me_.ask) } } else { if who != none { setting("Signed in as") { text((who.name), 13.5).weight(600) } }; if me_.address != "" { setting("User", sub: "To change it, sign in with the code: with the address alone the app does not know who belongs to your home.") { } } }; setting("Server") { text((net.name ?? ""), 13.5).weight(600) }; setting("The way there") { text(near ? "In the same house" : "Over the internet", 13).color(.text2) } }
         group("Films") { let l = QUALITIES.map({ [id: it[0], name: it[1]] }); setting("Quality at home") { picker(l, $me_.quality) }; setting("Quality from afar", sub: "The server makes the film smaller on the way.") { picker(l, $me_.far) }; setting("Go on with the next episode") { toggle($me_.next) } }
         row { button("Sign out", style: .red) { if confirm("Sign out?", "The sign-in goes from this computer. Your server stays as it is.", yes: "Sign out", red: true) { out() } }; gap() }
         infoBody()
@@ -116,6 +117,30 @@ component welcome() { let s = net.state
     }.fill()
 }
 
+// Who is watching?
+let COATS = [[#e5a00d, #a35d06], [#3d8bfd, #1c4fa8], [#e0567a, #8f2347], [#2fb67c, #12694a], [#9b6cf0, #55309c], [#f0803c, #a1430f]]
+component face(p, z) { let c = COATS[(p.n ?? 0) % COATS.count]; stack {
+    stack { text(((p.name == "" ? "?" : p.name).slice(0, 1).upper()), z * 0.42).weight(650).color(#ffffff) }.fill().background(gradient(c[0], c[1], kind: "slant"))
+    if (p.pic ?? "").starts("http") { photo(p.pic).fill().enter(.fade) }
+}.size(z, z).round(z / 2).clip() }
+component whoPage() { let q = pick; stack { stack { gap() }.fill().background(app.dark ? gradient(#2b2410, #101014, kind: "slant") : gradient(#fdf3d8, #f7f7fa, kind: "slant"))
+    if q.of == none { column(gap: 34, align: .center) {
+        text("Who is watching?", 32).weight(720).enter(.down)
+        grid(min: 132, gap: 14) { for i, x in people { let p = x; column(gap: 11, align: .center) {
+            stack { face(p, 104); if p.lock { stack { symbol("lock-simple.fill", 14).color(#ffffff) }.size(30, 30).round(15).background(#000000b0).at(1, 1) } }.size(104, 104).padding(5).round(57).border(p.id == who?.id ? .accent : .clear, 3)
+            text((p.name), 14.5).weight(p.id == who?.id ? 700 : 550).lines(1)
+        }.padding(8).round(18).hover().press(0.93).onTap { take_(p) }.id(p.id).enter(.pop).delay(i * 0.05) } }.width(min(max(1, people.count), 5) * 146)
+        if q.busy { ring(none, 24) } else if q.wrong != "" { text((q.wrong), 13).color(.red).enter(.pop) }
+        row(gap: 8) { if base != "" and net.state == "online" { button("Back", style: .plain) { pick = none } } else { button("Sign out", style: .plain) { out() } } }
+    } } else { let p = q.of; column(gap: 20, align: .center) {
+        face(p, 118).enter(.zoom); text((p.name), 24).weight(700); text("Enter the PIN", 14).color(.text2)
+        stack { row(gap: 12) { for i in 0..4 { let on = i < q.pin.count; stack { if on { stack { gap() }.size(14, 14).round(7).background(.text).enter(.pop) } }.size(50, 60).round(13).background(.card).border(i == q.pin.count and not q.busy ? .accent : .line, i == q.pin.count and not q.busy ? 2 : 1) } }
+            field((q.pin), hint: "", bare: true, onChange: { v in digits_(v) }).focus().width(236).opacity(0.01).id("pin" + str(q.n)) }.size(236, 60)
+        stack { if q.busy { ring(none, 22) } else if q.wrong != "" { text((q.wrong), 13).color(.red).enter(.pop).id(str(q.n)) } }.height(26)
+        button("Back", style: .plain, disabled: q.busy) { q.of = none; q.wrong = "" }
+    } }
+}.fill() }
+
 // What it is, who made what, and that Plex did not
 let WHAT = [
     ["Not affiliated", "This is not an official app. Plex, Inc. neither made, approves nor supports it. “Plex” and its logo are trademarks of Plex, Inc. and only say which server the app connects to."],
@@ -132,7 +157,7 @@ component infoBody() { column(gap: 14, align: .fill) {
 window info "App Info", width: 480, height: 620, minWidth: 380 { scroll { infoBody().padding(22).padding(top: 48) }.fill() }
 
 window main "Plex (for astraOS)", width: 1160, height: 760, minWidth: 780, minHeight: 480 {
-    if player_ != none { screen_() } else { let p = here()
+    if pick != none { whoPage() } else if player_ != none { screen_() } else { let p = here()
         stack {
             if net.state != "online" { welcome() } else { split { side_()
                 column(gap: 0, align: .fill) {
@@ -161,5 +186,6 @@ menu "Go" {
     command("Home", symbol: "house", keys: "cmd+1", disabled: not on) { shut(); home() }
     for i, l in libs.take(8) { let x = l; command((x.title), symbol: SIGNS[x.type], keys: "cmd+" + str(i + 2)) { shut(); lib(x) } }
     line()
+    command("Change user…", symbol: "users", disabled: not on or people.count < 2) { shut(); who_() }
     command("App Info", symbol: "info") { open("info") }
 }

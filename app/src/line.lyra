@@ -1,9 +1,11 @@
 // The way to the server: plex.tv says which servers one may use, the server itself has the films.
 let SITE = "https://plex.tv/api/v2"
-save me_ = [client: "", server: "", address: "", quality: "0", far: "4000", next: true]
+save me_ = [client: "", server: "", address: "", quality: "0", far: "4000", next: true, user: "", ask: false]
 state net = [state: "start"]      // start, door, servers, online, lost
 state who = none                  // the account: name, picture
 state servers = []
+state people = []                 // the users of the Plex Home: each has seen other things
+state pick = none                 // who is watching? is asked: of (whose PIN), pin, wrong, busy, n
 state door = [code: "", qr: "", wrong: "", busy: false, by: "code", url: "", token: ""]
 var base = ""                     // where the server answers
 var key_ = ""                     // what opens it
@@ -59,13 +61,49 @@ func arrive() {
     net = [state: "start"]
     let k = secret.get("token") ?? ""
     try {
-        let u = ask_("get", SITE + "/user", k); who = [name: u.friendlyName ?? u.title ?? u.username ?? "", pic: u.thumb ?? ""]
-        let l = ask_("get", SITE + "/resources?includeHttps=1&includeRelay=1", k)
-        servers = l.filter({ (it.provides ?? "").split(",").has("server") }).map({ [id: it.clientIdentifier, name: it.name, own: it.owned == true, key: it.accessToken ?? k, ways: it.connections ?? [], on: it.presence != false] })
-        let s = servers.find({ it.id == me_.server }) ?? (servers.count == 1 ? servers.first : none)
-        if s == none { net = [state: "servers"] } else { choose(s) }
+        let u = ask_("get", SITE + "/user", k); who = face_(u); home_(k)
+        if people.count > 1 and (me_.user == "" or me_.ask or (secret.get("user") ?? "") == "") { pick = [of: none, pin: "", wrong: "", busy: false, n: 0]; return }
+        if people.count < 2 { me_.user = ""; secret.set("user", "") }
+        search_()
     } catch e { if str(e) == "401" { out(t("Plex does not know this sign-in any more")) } else { net = [state: "lost", text: str(e)] } }
 }
+func face_(u) { let n = u.friendlyName ?? ""; return [name: n != "" ? n : u.title ?? u.username ?? "", pic: u.thumb ?? "", id: u.uuid ?? ""] }
+/// Who belongs to the home of this account. An account without one has nobody to change to.
+func home_(k) { people = ((try ask_("get", SITE + "/home/users", k, 10))?.users ?? []).filter({ it.uuid != none }).map({ let f = face_(it); f.lock = it.protected == true; f.lead = it.admin == true; f.kid = it.restricted == true; f }); for i, x in people { x.n = i }; let m = people.find({ it.id == me_.user }); if m != none { who = m } }
+/// The servers that this person may use, with the key of this person.
+func search_() {
+    let k = secret.get("user") ?? ""; if me_.user == "" or k == "" { k = secret.get("token") ?? "" }
+    let l = none
+    try { l = ask_("get", SITE + "/resources?includeHttps=1&includeRelay=1", k) } catch e { if str(e) == "401" and me_.user != "" { secret.set("user", ""); pick = [of: none, pin: "", wrong: "", busy: false, n: 0]; return }; throw str(e) }
+    servers = l.filter({ (it.provides ?? "").split(",").has("server") }).map({ [id: it.clientIdentifier, name: it.name, own: it.owned == true, key: it.accessToken ?? k, ways: it.connections ?? [], on: it.presence != false] })
+    let s = servers.find({ it.id == me_.server }) ?? (servers.count == 1 ? servers.first : none)
+    if s == none { net = [state: "servers"] } else { choose(s) }
+}
+/// Another person of the home: the films stay, what was seen and what may be seen is theirs.
+func become(p, pin = "") {
+    if pick != none { pick.busy = true; pick.wrong = "" }
+    let main = me_.address == "" ? secret.get("token") ?? "" : secret.get("server") ?? ""
+    try {
+        let r = http.post(SITE + "/home/users/" + p.id.url() + "/switch" + (pin == "" ? "" : "?pin=" + pin.url()), form: [:], headers: heads(main), wait: 20)
+        if r.status in [401, 403] and p.lock { if pick != none { pick.busy = false; pick.pin = ""; pick.n += 1; pick.wrong = t("That is not the right PIN") }; return }
+        let k = r.ok ? (try r.text.json())?.authToken : none
+        if k == none { throw t("Plex does not let this user in ({})", r.status) }
+        let there = none
+        if me_.address != "" {
+            // (the same server, but it wants the key of this person)
+            let id = (try http.get(base + "/identity", headers: heads(), wait: 8).text.json())?.MediaContainer?.machineIdentifier
+            there = ask_("get", SITE + "/resources?includeHttps=1&includeRelay=1", k).find({ it.clientIdentifier == id })?.accessToken
+            if there == none { throw t("This server is not shared with {}", p.name) }
+        }
+        shut(); music.stop(); queue_ = []; libs = []; shelves = []; find = ""; found = none; trail = [[kind: "home"]]
+        me_.user = p.id; who = p; secret.set("user", there ?? k); pick = none
+        if there != none { key_ = there; inside_(net.name) } else { net = [state: "start"]; search_() }
+    } catch e { if pick != none { pick.busy = false; pick.wrong = str(e) } else { net = [state: "lost", text: str(e)] } }
+}
+func who_() { pick = [of: none, pin: "", wrong: "", busy: false, n: 0]; spawn { let k = me_.address == "" ? secret.get("token") ?? "" : secret.get("server") ?? ""; if k != "" { home_(k) } } }
+func take_(p) { if pick == none or pick.busy { return }; if p.id == who?.id and base != "" { pick = none; return }; if p.lock { pick.of = p; pick.pin = ""; pick.wrong = "" } else { spawn { become(p) } } }
+func digits_(v) { let q = pick; if q == none or q.of == none or q.busy { return }; let c = (0..v.count).map({ n in v.slice(n, n + 1) }).filter({ it in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] }).take(4).join(""); q.pin = c; if c.count == 4 { let p = q.of; spawn { become(p, c) } } }
+
 /// All the ways to a server are tried at once; the best that answers is taken: at home, then from afar, then over Plex.
 func choose(s) {
     net = [state: "start", name: s.name]
@@ -96,13 +134,17 @@ func byAddress(u, k) {
         if r.status == 401 { throw t("This server wants a token") }
         if not r.ok or (try r.text.json())?.MediaContainer == none { throw t("There is no Plex server at this address") }
         base = a; key_ = k.trim(); near = true; me_.address = a; me_.server = ""; secret.set("server", key_); turn_ += 1
-        let i = try api("/"); inside_(i?.friendlyName ?? a.after("://").before(":"))
+        // (a key that is that of an account knows who belongs to it; one of the server alone does not)
+        people = []; who = none; if key_ != "" { home_(key_) }
+        let u = secret.get("user") ?? ""; if people.count < 2 { me_.user = "" } else if me_.user != "" and u != "" { key_ = u; if (try api("/library/sections")) == none { key_ = k.trim(); me_.user = ""; who = none } }
+        if people.count > 1 and who == none { who = people.find({ it.lead }) }
+        let i = try api("/"); inside_(i?.friendlyName ?? a.after("://").before(":")); if people.count > 1 and me_.ask { who_() }
     } catch e { if net.state == "door" { door.wrong = str(e) } else { net = [state: "lost", text: str(e)] } }
     door.busy = false
 }
 func inside_(name) { net = [state: "online", name: name]; trail = [[kind: "home"]]; loadHome() }
 func out(s = "") {
-    shut(); music.stop(); queue_ = []; secret.set("token", ""); secret.set("server", ""); base = ""; key_ = ""; me_.server = ""; me_.address = ""; servers = []; who = none; libs = []; shelves = []; trail = [[kind: "home"]]
+    shut(); music.stop(); queue_ = []; secret.set("token", ""); secret.set("server", ""); secret.set("user", ""); me_.user = ""; people = []; pick = none; base = ""; key_ = ""; me_.server = ""; me_.address = ""; servers = []; who = none; libs = []; shelves = []; trail = [[kind: "home"]]
     net = [state: "door"]; code_(); door.wrong = s
 }
 

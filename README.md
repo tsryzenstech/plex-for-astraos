@@ -14,6 +14,8 @@ itself, with **Bubble Motion**, its springs.
 
 - Signs in with a short code at [plex.tv/link](https://plex.tv/link): the app never sees the password.
   Or straight to a server in the same network, by its address.
+- Changes between the users of your Plex Home, with their PIN: each has their own list, and sees what they
+  may see. The app remembers the last one, or asks each time it opens.
 - Continue watching, what is new, the libraries with sorting and "not seen yet", search.
 - Films, seasons and episodes, with marks for what has been seen; the server learns where you stopped.
 - Its own player: languages, subtitles (also those beside the film), skip the intro and the credits, the

@@ -1,7 +1,7 @@
 {
   "id": "plex-for-astraos",
   "name": "Plex (for astraOS)",
-  "version": "1.0",
+  "version": "1.1",
   "author": "ryzen's tech!",
   "about": "The films, series and music of your Plex server on astraOS. Unofficial app, not affiliated with Plex, Inc. It uses the open interface of the server, and the player of astraOS (mpv) shows the films.",
   "icon": "icon.png",
