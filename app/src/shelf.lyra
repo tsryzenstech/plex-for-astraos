@@ -1,0 +1,96 @@
+// What the server has, and the pages on which one walks through it.
+state libs = []
+state shelves = []          // the rows of the first page
+state trail = [[kind: "home"]]
+state find = ""
+state found = none
+let SORTS = [["titleSort", "Name"], ["addedAt:desc", "Added last"], ["year:desc", "Year"], ["audienceRating:desc", "Rating"], ["lastViewedAt:desc", "Seen last"]]
+let SIGNS = [movie: "film-slate", show: "television-simple", artist: "music-notes", photo: "image"]
+
+func here() { return trail.last ?? [kind: "home"] }
+func loadHome() {
+    try {
+        libs = (api("/library/sections").Directory ?? []).filter({ it.type in ["movie", "show", "artist"] })
+        let o = []; let d = try api("/library/onDeck", ["X-Plex-Container-Start": 0, "X-Plex-Container-Size": 20])
+        if not (d?.Metadata ?? []).empty { o.add([name: "Continue Watching", wide: true, list: d.Metadata]) }
+        shelves = o
+        for l in libs { let r = try api("/library/sections/" + l.key + "/recentlyAdded", ["X-Plex-Container-Start": 0, "X-Plex-Container-Size": 24]); if not (r?.Metadata ?? []).empty { shelves.add([name: t("New in {}", l.title), wide: false, list: r.Metadata]) } }
+        net.ready = true
+    } catch e { net = [state: "lost", text: str(e), name: net.name] }
+}
+func go_(p) { trail.add(p); find = ""; found = none; spawn { load_(p) } }
+func home() { trail = [[kind: "home"]]; find = ""; found = none; spawn { loadHome() } }
+func back() { if player_ != none { shut() } else if trail.count > 1 { trail.pop(); let p = here(); if p.kind == "item" { spawn { load_(p) } } else if p.kind == "home" { spawn { loadHome() } } } }
+func lib(l) { trail = [[kind: "home"]]; go_([kind: "lib", id: l.key, name: l.title, type: l.type, sort: "titleSort", fresh: false, list: none, all: 0, busy: false]) }
+func see(m) { if m.type == "track" { hear_([m], 0) } else { go_([kind: "item", id: m.ratingKey, m: m, full: none, kids: none]) } }
+func load_(p) {
+    try {
+        if p.kind == "lib" { more_(p) }
+        else if p.kind == "item" {
+            let m = (api("/library/metadata/" + p.id, [includeMarkers: 1]).Metadata ?? []).first
+            if m == none { throw t("This is not there any more") }
+            p.m = m; p.full = true
+            if m.type in ["show", "season", "artist", "album"] {
+                let k = api("/library/metadata/" + p.id + "/children").Metadata ?? []
+                p.kids = k.filter({ it.ratingKey != none })
+                if m.type == "show" { let s = p.kids.find({ (it.leafCount ?? 0) > (it.viewedLeafCount ?? 0) and (it.index ?? 0) > 0 }) ?? p.kids.first; if s != none and p.season == none { season_(p, s) } else if p.season != none { season_(p, p.season) } }
+            }
+        }
+    } catch e { p.wrong = str(e) }
+}
+func season_(p, s) { p.season = s; let r = api("/library/metadata/" + s.ratingKey + "/children").Metadata ?? []; if p.season?.ratingKey == s.ratingKey { p.eps = r } }
+func more_(p) {
+    if p.busy { return }
+    p.busy = true
+    try {
+        let have = p.list ?? []; let q = [type: p.type == "movie" ? 1 : p.type == "show" ? 2 : 8, sort: p.sort, "X-Plex-Container-Start": have.count, "X-Plex-Container-Size": 60]
+        if p.fresh { q[p.type == "show" ? "unwatchedLeaves" : "unwatched"] = 1 }
+        let r = api("/library/sections/" + p.id + "/all", q); let l = r.Metadata ?? []
+        p.all = r.totalSize ?? have.count + l.count; if l.empty { p.all = have.count }
+        p.list = have + l
+    } catch e { p.wrong = str(e) }
+    p.busy = false
+}
+func again(p) { p.list = none; p.all = 0; p.busy = false; spawn { more_(p) } }
+func seek_() {
+    let q = find.trim(); if q.count < 2 { found = none; return }
+    sleep(0.3); if q != find.trim() { return }
+    try { let h = api("/hubs/search", [query: q, limit: 24]).Hub ?? []; if q == find.trim() { found = h.filter({ it.type in ["movie", "show", "episode", "artist", "album", "track"] and not (it.Metadata ?? []).empty }).map({ [name: it.title, list: it.Metadata, wide: it.type == "episode"] }) } } catch e { oops(e) }
+}
+func seen_(m) { return m.type in ["show", "season"] ? (m.leafCount ?? 1) <= (m.viewedLeafCount ?? 0) : (m.viewCount ?? 0) > 0 }
+func mark(m, on) {
+    let x = m; spawn {
+        try { ask_get(on ? "/:/scrobble" : "/:/unscrobble", [identifier: "com.plexapp.plugins.library", key: x.ratingKey])
+            x.viewCount = on ? 1 : 0; x.viewOffset = none; if x.leafCount != none { x.viewedLeafCount = on ? x.leafCount : 0 }
+            let p = here(); if p.kind == "item" { load_(p) } } catch e { oops(e) }
+    }
+}
+func ask_get(p, q) { let r = http.get(base + p + query(q), headers: heads(key_), wait: 15); if not r.ok { throw t("The server answers with a fault ({})", r.status) } }
+
+// How things are called
+func top(m) { return m.type == "episode" ? m.grandparentTitle ?? m.title : m.title ?? "" }
+func under(m) { return m.type == "episode" ? num_(m) + " " + (m.title ?? "") : m.type == "season" ? m.parentTitle ?? "" : m.type == "album" ? m.parentTitle ?? "" : m.type == "track" ? m.grandparentTitle ?? "" : m.type == "show" ? (m.childCount == none ? str(m.year ?? "") : m.childCount == 1 ? t("One season") : t("{} seasons", m.childCount)) : str(m.year ?? "") }
+func num_(m) { return m.parentIndex == none ? "" : t("S{} E{}", m.parentIndex, m.index ?? "?") }
+func long(ms) { let n = round_((ms ?? 0) / 60000); return n < 60 ? t("{} min", max(1, n)) : t("{} h {} min", floor(n / 60), n % 60) }
+func round_(v) { return floor(v + 0.5) }
+func begun(m) { return (m.viewOffset ?? 0) > 0 and (m.duration ?? 0) > 0 }
+
+// Its cards
+component paint_(m, p, w, h) { let u = pic(p, w, h); stack {
+    stack { text((top(m)), max(11, min(17, w / 9))).weight(650).color(#ffffffcc).center().lines(3) }.padding(10).fill().background(gradient(#2c3350, #14161f, kind: "slant"))
+    if u != "" { photo(u).fill().enter(.fade) }
+} }
+component card_(m, wide = false) {
+    let sq = m.type in ["artist", "album", "track"]; let w = wide ? 268 : 146; let h = wide ? 151 : sq ? 146 : 219
+    let p = wide ? (m.type == "episode" ? m.thumb ?? m.grandparentArt : m.art ?? m.thumb) : m.type == "episode" ? m.grandparentThumb ?? m.thumb : m.type == "season" ? m.thumb ?? m.parentThumb : m.thumb
+    column(gap: 7, align: .start) {
+        stack { paint_(m, p, w, h).fill()
+            if seen_(m) and not sq { stack { symbol("check.bold", 11).color(#ffffff) }.size(22, 22).round(11).background(#000000a0).at(1, 0).offset(-7, 7) }
+            else if m.type in ["show", "season"] and (m.leafCount ?? 0) > 0 { let n = m.leafCount - (m.viewedLeafCount ?? 0); text(str(n), 11).weight(650).color(#ffffff).padding(7, 3).round(8).background(#000000a0).at(1, 0).offset(-7, 7) }
+            if begun(m) { stack { progress(m.viewOffset / m.duration).fillWidth() }.padding(9, 0).fillWidth().at(0.5, 1).offset(0, -8) }
+        }.size(w, h).round(m.type == "artist" ? w / 2 : 10).clip().shadow(14, 5, #00000040)
+        column(gap: 1, align: .start) { text((top(m)), 13).weight(600).lines(1); text((under(m)), 12).color(.text2).lines(1) }.width(w)
+    }.width(w).press(0.96).onTap { if wide and m.type in ["movie", "episode"] { start_(m) } else { see(m) } }
+        .context { if m.type in ["movie", "episode"] { command(begun(m) ? "Go on" : "Play", symbol: "play") { start_(m) } }; command("Show everything", symbol: "info") { see(m) }; if m.type in ["movie", "episode", "show", "season"] { line(); let s = seen_(m); command(s ? "Mark as not seen" : "Mark as seen", symbol: "check") { mark(m, not s) } } }
+}
+component shelf_(s) { column(gap: 10, align: .fill) { text((t(s.name)), 17).weight(650).padding(24, 0); scroll(across: true) { row(gap: 16, align: .start) { gap(8); for m in s.list { card_(m, s.wide).id(m.ratingKey) }; gap(8) } }.height(s.wide ? 212 : 280) } }

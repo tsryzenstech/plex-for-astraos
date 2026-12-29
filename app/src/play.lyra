@@ -1,0 +1,99 @@
+// Films, and the music beside them.
+state player = Player(picture: "live:plex")
+state player_ = none           // the film that is on: m, session, at
+state idle = 0
+state bar_ = 0
+let QUALITIES = [["0", "As it is", ""], ["12000", "1080p, 12 Mbit/s", "1920x1080"], ["8000", "1080p, 8 Mbit/s", "1920x1080"], ["4000", "720p, 4 Mbit/s", "1280x720"], ["2000", "720p, 2 Mbit/s", "1280x720"], ["720", "480p, 0.7 Mbit/s", "854x480"]]
+
+func start_(m, from = none) { let x = m; spawn { try { play_(x, from) } catch e { oops(e) } } }
+func play_(m, from) {
+    var x = m
+    if m.type in ["show", "season"] { x = nextOf(m); if x == none { return } }
+    let f = (api("/library/metadata/" + x.ratingKey, [includeMarkers: 1]).Metadata ?? []).first
+    let part = f?.Media?.first?.Part?.first
+    if part?.key == none { throw t("The server has no file for this") }
+    music.pause()
+    let at = from ?? ((f.viewOffset ?? 0) / 1000)
+    if player_ != none { report("stopped") }
+    player_ = [m: f, part: part, session: uuid(), q: near ? me_.quality : me_.far, told: 0, over: false]
+    roll(at)
+}
+/// The file as it is, or made smaller by the server on the way.
+func roll(at) {
+    let p = player_; let q = QUALITIES.find({ it[0] == p.q }) ?? QUALITIES[0]; idle = 0
+    if q[0] == "0" { player.load(file(p.part.key), at) }
+    else { player.load(base + "/video/:/transcode/universal/start.m3u8" + query([path: "/library/metadata/" + p.m.ratingKey, protocol: "hls", mediaIndex: 0, partIndex: 0, fastSeek: 1, directPlay: 0, directStream: 1, copyts: 1, videoQuality: 100, videoResolution: q[2], maxVideoBitrate: q[0], subtitles: "auto", session: p.session, "X-Plex-Session-Identifier": p.session, "X-Plex-Client-Identifier": me_.client, "X-Plex-Product": "Plex (for astraOS)", "X-Plex-Platform": "Linux", "X-Plex-Token": key_]), at) }
+    if q[0] == "0" { spawn { try { words_(p) } catch e { print("subtitles: " + str(e).split("?").first) } } }
+}
+/// Subtitles that lie beside the film: the player takes them only from a file of this app.
+func words_(p) {
+    let l = (p.part.Stream ?? []).filter({ it.streamType == 3 and it.key != none }); if l.empty { return }
+    if files.exists("app:subtitles") { files.delete("app:subtitles") }
+    for i, s in l {
+        let kind = s.codec in ["ass", "ssa", "vtt"] ? s.codec : "srt"; let to = "app:subtitles/" + str(i + 1) + " " + (s.extendedDisplayTitle ?? s.displayTitle ?? "").replace("/", "-").slice(0, 60) + "." + (s.languageTag ?? "und") + "." + kind
+        http.save(file(s.key), to: to)
+        for n in 0..20 { if player.length > 0 { break }; sleep(0.5) }
+        if player_ != p { return }
+        player.engine.do("sub-add", files.path(to), s.selected == true ? "select" : "auto")
+    }
+}
+func quality(q) { let at = player.pos; if player_.q != "0" { tell_("/video/:/transcode/universal/stop", [session: player_.session]) }; player_.q = q; player_.session = uuid(); if near { me_.quality = q } else { me_.far = q }; roll(at) }
+func report(s) { let p = player_; if p == none { return }; p.told = now(); tell_("/:/timeline", [ratingKey: p.m.ratingKey, key: "/library/metadata/" + p.m.ratingKey, state: s, time: floor(player.pos * 1000), duration: p.m.duration ?? floor(player.length * 1000), "X-Plex-Session-Identifier": p.session]) }
+func shut() { if player_ == none { return }; if player_.q != "0" { tell_("/video/:/transcode/universal/stop", [session: player_.session]) }; let m = player_.m; let at = player.pos; report("stopped"); player.stop(); player_ = none; if win.little != none { try win.little() }; tiny_ = false; for s in shelves { for x in s.list { if x.ratingKey == m.ratingKey { x.viewOffset = floor(at * 1000) } } }; spawn { sleep(0.6); let p = here(); if p.kind == "item" { load_(p) } else if p.kind == "home" { loadHome() } } }
+/// The one after it in the series, or the first that nobody has seen yet.
+func nextOf(m) {
+    if m.type == "episode" { let l = api("/library/metadata/" + m.parentRatingKey + "/children").Metadata ?? []; let i = l.findIndex({ it.ratingKey == m.ratingKey }); if i != none and i + 1 < l.count { return l[i + 1] }
+        let s = (api("/library/metadata/" + m.grandparentRatingKey + "/children").Metadata ?? []).filter({ it.ratingKey != none }); let k = s.findIndex({ it.ratingKey == m.parentRatingKey }); return k != none and k + 1 < s.count ? (api("/library/metadata/" + s[k + 1].ratingKey + "/children").Metadata ?? []).first : none }
+    let l = api("/library/metadata/" + m.ratingKey + (m.type == "show" ? "/allLeaves" : "/children")).Metadata ?? []
+    return l.find({ begun(it) }) ?? l.find({ not seen_(it) }) ?? l.first
+}
+func over_() { let p = player_; if p == none or p.over { return }; p.over = true; let m = p.m; report("stopped"); mark_(m); if m.type == "episode" and me_.next { spawn { let n = try nextOf(m); if player_ == p { if n != none { try { play_(n, 0) } catch e { shut() } } else { shut() } } } } else { shut() } }
+func mark_(m) { tell_("/:/scrobble", [identifier: "com.plexapp.plugins.library", key: m.ratingKey]) }
+state tiny_ = false
+func small_() { tiny_ = not tiny_; idle = 3; if tiny_ { let r = player.w > 0 and player.h > 0 ? player.w / player.h : 16 / 9; win.little(420, 420 / r) } else { win.little() } }
+func marker() { let at = player.pos * 1000; return (player_?.m.Marker ?? []).find({ it.type in ["intro", "credits"] and at >= it.startTimeOffset and at < it.endTimeOffset - 2000 }) }
+func tracks_(k) { return player.tracks.filter({ it.type == k }).map({ x in [id: x.id, name: [x.title ?? "", (x.lang ?? "").upper()].filter({ it != "" }).join(" · "), on: x.selected == true] }) }
+func trackName(s) { return s.name == "" ? t("Track {}", s.id) : s.name }
+
+component screen_() { let bar = idle < 3 or player.paused; let m = player_.m; let k = marker()
+    stack {
+        stack { gap() }.fill().background(#000000); image("live:plex").fit().fill()
+        if player.busy or player.length == 0 and player.wrong == "" { ring(none, 44) }
+        if player.wrong != "" { column(gap: 12, align: .center) { symbol("film-slate", 40).color(#ffffff90); text("This film cannot be played as it is", 16).weight(600).color(#ffffff); row(gap: 8) { button("Let the server change it", style: .main) { quality("8000") }; button("Back") { shut() } } } }
+        if tiny_ { let on = idle < 2 or player.paused
+            stack { row(gap: 20) { for b in [["clock-counter-clockwise", { player.skip(-10) }, 19], [player.paused ? "play.fill" : "pause.fill", { player.toggle() }, 30], ["corners-out", { small_() }, 19]] { stack { symbol(b[0], b[2]).color(#ffffff) }.size(b[2] + 24, b[2] + 24).round(30).background(#00000080).press(0.86).onTap { b[1]() } } } }.fill().background(#00000050).opacity(on ? 1 : 0)
+        } else {
+            column(gap: 0, align: .fill) {
+                row(gap: 10) { gap(70); iconButton("caret-left.bold", tip: "Back") { shut() }; column(gap: 0, align: .start) { text((top(m)), 14).weight(600).color(#ffffff).lines(1); if m.type == "episode" { text((under(m)), 12).color(#ffffffb0).lines(1) } }.fillWidth() }.height(56).padding(right: 14).background(#00000066).opacity(bar ? 1 : 0)
+                gap()
+                if k != none { row { gap(); button(k.type == "intro" ? "Skip the intro" : "Skip the credits", symbol: "skip-forward", style: .glass) { player.seek(k.endTimeOffset / 1000); idle = 0 } }.padding(22, 0).enter(.up) }
+                column(align: .fill) { column(gap: 8, align: .fill) {
+                    row(gap: 10) { text(clockText(player.pos), 12).digits(); slider(player.length > 0 ? player.pos / player.length : 0) { v in idle = 0; player.seek(v * player.length) }.fillWidth(); text("-" + clockText(player.length - player.pos), 12).digits() }
+                    row(gap: 16) { symbol(player.muted ? "speaker-x" : "speaker-high", 17).onTap { player.set("mute", not player.muted) }; slider(player.volume, from: 0, to: 100) { v in idle = 0; player.set("volume", v) }.width(90); gap()
+                        iconButton("clock-counter-clockwise", tip: "10 seconds back") { player.skip(-10); idle = 0 }; iconButton(player.paused ? "play.fill" : "pause.fill") { player.toggle(); report(player.paused ? "playing" : "paused") }.scale(1.45); iconButton("clock-clockwise", tip: "10 seconds on") { player.skip(10); idle = 0 }
+                        if m.type == "episode" { iconButton("skip-forward.fill", tip: "Next episode") { spawn { let n = try nextOf(m); if n != none { try { play_(n, none) } catch e { oops(e) } } } } }; gap()
+                        iconButton("subtitles", tip: "Subtitles", on: player.sub != 0 and player.sub != false).menu { command("None", on: player.sub == 0 or player.sub == false) { player.set("sid", "no") }; for s in tracks_("sub") { command((trackName(s)), on: s.on) { player.set("sid", s.id) } } }
+                        iconButton("translate", tip: "Language").menu { for s in tracks_("audio") { command((trackName(s)), on: s.on) { player.set("aid", s.id) } } }
+                        iconButton("gauge", tip: "Quality", on: player_.q != "0").menu { for q in QUALITIES { command(q[1], on: player_.q == q[0]) { quality(q[0]) } } }
+                        iconButton("picture-in-picture", tip: "Small window") { small_() }; iconButton("corners-out", tip: "Full Screen") { win.full() } }
+                }.padding(18, 13).round(12).glass(.thick) }.padding(18, 16).opacity(bar ? 1 : 0).offset(0, bar ? 0 : 30)
+            }.fill()
+        }
+    }.fill().onMove { idle = 0 }.onDouble { if tiny_ { small_() } else { win.full() } }.key("space") { player.toggle(); idle = 0 }.key("left") { player.skip(-10); idle = 0 }.key("right") { player.skip(10); idle = 0 }.key("up") { player.set("volume", min(100, player.volume + 5)); idle = 0 }.key("down") { player.set("volume", max(0, player.volume - 5)); idle = 0 }.key("escape") { shut() }.key("f") { win.full() }
+}
+
+// Music
+state music = Player()
+state queue_ = []; state nth = 0
+func hear_(l, i) { queue_ = l; tune(i) }
+func tune(i) { if i < 0 or i >= queue_.count { music.stop(); queue_ = []; return }; nth = i; let m = queue_[i]; let k = m.Media?.first?.Part?.first?.key; if k == none { let x = m; spawn { let f = try api("/library/metadata/" + x.ratingKey); let p = f?.Metadata?.first?.Media?.first?.Part?.first?.key; if p != none { music.load(file(p), 0) } else { tune(i + 1) } } } else { music.load(file(k), 0) } }
+func songOver() { let m = queue_[nth]; if m != none { mark_(m) }; tune(nth + 1) }
+component tuneBar() { let m = queue_[nth]; if m != none {
+    row(gap: 13) {
+        paint_(m, m.thumb ?? m.parentThumb ?? m.grandparentThumb, 44, 44).size(44, 44).round(8).clip()
+        column(gap: 1, align: .start) { text((m.title ?? ""), 13).weight(600).lines(1); text(([m.grandparentTitle, m.parentTitle].filter({ it != none }).join(" · ")), 12).color(.text2).lines(1) }.width(220)
+        iconButton("skip-back.fill", tip: "Previous") { if music.pos > 4 { music.seek(0) } else { tune(max(0, nth - 1)) } }; iconButton(music.paused ? "play.fill" : "pause.fill") { music.toggle() }.scale(1.25); iconButton("skip-forward.fill", tip: "Next") { tune(nth + 1) }
+        text(clockText(music.pos), 12).digits().color(.text2); slider(music.length > 0 ? music.pos / music.length : 0) { v in music.seek(v * music.length) }.fillWidth(); text(clockText(music.length), 12).digits().color(.text2)
+        symbol("speaker-high", 16).color(.text2); slider(music.volume, from: 0, to: 100) { v in music.set("volume", v) }.width(80); iconButton("x", tip: "Stop") { music.stop(); queue_ = [] }
+    }.padding(16, 10).background(.card)
+} }

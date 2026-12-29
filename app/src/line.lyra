@@ -1,0 +1,103 @@
+// The way to the server: plex.tv says which servers one may use, the server itself has the films.
+let SITE = "https://plex.tv/api/v2"
+save me_ = [client: "", server: "", address: "", quality: "0", far: "4000", next: true]
+state net = [state: "start"]      // start, door, servers, online, lost
+state who = none                  // the account: name, picture
+state servers = []
+state door = [code: "", qr: "", wrong: "", busy: false, by: "code", url: "", token: ""]
+var base = ""                     // where the server answers
+var key_ = ""                     // what opens it
+var near = false                  // it is in the same house
+var turn_ = 0
+
+func heads(k = "") {
+    if me_.client == "" { me_.client = uuid() }
+    let h = ["Accept": "application/json", "X-Plex-Client-Identifier": me_.client, "X-Plex-Product": "Plex (for astraOS)", "X-Plex-Version": app.version, "X-Plex-Platform": "Linux", "X-Plex-Device": "astraOS", "X-Plex-Device-Name": "astraOS"]
+    if k != "" { h["X-Plex-Token"] = k }
+    return h
+}
+func ask_(way, u, k = "", wait = 20) {
+    let r = way == "post" ? http.post(u, form: [strong: "false"], headers: heads(k), wait: wait) : http.get(u, headers: heads(k), wait: wait)
+    if r.status == 401 { throw "401" }
+    if not r.ok { throw t("The server answers with a fault ({})", r.status) }
+    let j = try r.text.json()
+    if j == none { throw t("The answer could not be read") }
+    return j
+}
+func query(q) { return q.empty ? "" : "?" + q.keys.map({ it + "=" + str(q[it]).url() }).join("&") }
+/// Asks the server that is chosen.
+func api(path_, q = [:]) {
+    if base == "" { throw t("The server cannot be reached") }
+    try { return ask_("get", base + path_ + query(q), key_).MediaContainer ?? [:] } catch e { throw str(e) == "401" ? t("The server does not let this account in") : str(e) }
+}
+func tell_(path_, q = [:]) { let u = base + path_ + query(q); let k = key_; spawn { try http.get(u, headers: heads(k), wait: 10) } }
+
+func begin_() {
+    if me_.address != "" { spawn { byAddress(me_.address, secret.get("server") ?? "") }; return }
+    if (secret.get("token") ?? "") == "" { net = [state: "door"]; code_() } else { spawn { arrive() } }
+}
+/// A short code, written on plex.tv/link: the password never comes here.
+func code_() {
+    turn_ += 1; let mine = turn_
+    door.by = "code"; door.code = ""; door.wrong = ""
+    spawn {
+        try {
+            let p = ask_("post", SITE + "/pins")
+            if turn_ != mine { return }
+            door.code = p.code; door.qr = p.qr ?? ""
+            let end = now() + (p.expiresIn ?? 900) - 5
+            while turn_ == mine and now() < end {
+                sleep(2)
+                let r = try ask_("get", SITE + "/pins/" + str(p.id))
+                if turn_ == mine and r?.authToken != none { secret.set("token", r.authToken); turn_ += 1; arrive(); return }
+            }
+            if turn_ == mine { code_() }
+        } catch e { if turn_ == mine { door.wrong = str(e) } }
+    }
+}
+func arrive() {
+    net = [state: "start"]
+    let k = secret.get("token") ?? ""
+    try {
+        let u = ask_("get", SITE + "/user", k); who = [name: u.friendlyName ?? u.title ?? u.username ?? "", pic: u.thumb ?? ""]
+        let l = ask_("get", SITE + "/resources?includeHttps=1&includeRelay=1", k)
+        servers = l.filter({ (it.provides ?? "").split(",").has("server") }).map({ [id: it.clientIdentifier, name: it.name, own: it.owned == true, key: it.accessToken ?? k, ways: it.connections ?? [], on: it.presence != false] })
+        let s = servers.find({ it.id == me_.server }) ?? (servers.count == 1 ? servers.first : none)
+        if s == none { net = [state: "servers"] } else { choose(s) }
+    } catch e { if str(e) == "401" { out(t("Plex does not know this sign-in any more")) } else { net = [state: "lost", text: str(e)] } }
+}
+/// All the ways to a server are tried at once; the best that answers is taken: at home, then from afar, then over Plex.
+func choose(s) {
+    net = [state: "start", name: s.name]
+    let ways = []
+    for c in s.ways { ways.add([u: c.uri, rank: c.relay == true ? 3 : c.local == true ? 0 : 2, near: c.local == true]); if c.local == true and c.address != none { ways.add([u: "http://" + c.address + ":" + str(c.port ?? 32400), rank: 1, near: true]) } }
+    let g = gate(); let left = [n: ways.count, done: false]; let good = []
+    for w in ways { let x = w; spawn { let r = try http.get(x.u + "/identity", headers: heads(s.key), wait: x.rank == 3 ? 10 : 5); if r?.ok == true { good.add(x) }; left.n -= 1; if not left.done and (r?.ok == true and x.rank == 0 or left.n == 0) { left.done = true; g.open(none) } } }
+    if ways.empty { good.clear() } else { spawn { sleep(6); if not left.done and not good.empty { left.done = true; g.open(none) } }; g.wait() }
+    let b = good.sortBy({ it.rank }).first
+    if b == none { net = [state: "lost", text: t("“{}” does not answer. Is it on?", s.name), name: s.name]; return }
+    base = b.u.trim("/"); key_ = s.key; near = b.near; me_.server = s.id; me_.address = ""; inside_(s.name)
+}
+/// Straight to a server whose address one knows.
+func byAddress(u, k) {
+    var a = u.trim().trim("/"); if a == "" { return }
+    if not a.has("://") { a = "http://" + a }; if not a.after("://").has(":") and a.starts("http://") { a = a + ":32400" }
+    door.busy = true; door.wrong = ""
+    try {
+        let r = http.get(a + "/library/sections", headers: heads(k.trim()), wait: 12)
+        if r.status == 401 { throw t("This server wants a token") }
+        if not r.ok or (try r.text.json())?.MediaContainer == none { throw t("There is no Plex server at this address") }
+        base = a; key_ = k.trim(); near = true; me_.address = a; me_.server = ""; secret.set("server", key_); turn_ += 1
+        let i = try api("/"); inside_(i?.friendlyName ?? a.after("://").before(":"))
+    } catch e { if net.state == "door" { door.wrong = str(e) } else { net = [state: "lost", text: str(e)] } }
+    door.busy = false
+}
+func inside_(name) { net = [state: "online", name: name]; trail = [[kind: "home"]]; loadHome() }
+func out(s = "") {
+    shut(); music.stop(); queue_ = []; secret.set("token", ""); secret.set("server", ""); base = ""; key_ = ""; me_.server = ""; me_.address = ""; servers = []; who = none; libs = []; shelves = []; trail = [[kind: "home"]]
+    net = [state: "door"]; code_(); door.wrong = s
+}
+
+/// A picture of the server in the size in which it is shown.
+func pic(p, w, h) { return p == none or p == "" or base == "" ? "" : base + "/photo/:/transcode" + query([width: w * 2, height: h * 2, minSize: 1, upscale: 1, url: p]) + (key_ == "" ? "" : "&X-Plex-Token=" + key_.url()) }
+func file(p) { return base + p + (p.has("?") ? "&" : "?") + "X-Plex-Token=" + key_.url() }

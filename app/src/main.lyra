@@ -1,0 +1,165 @@
+app "Plex (for astraOS)"
+// A client for Plex that is at home on astraOS. It is not made by Plex.
+state remark = none
+
+on start { player.over = { over_() }; music.over = { songOver() }; begin_() }
+on quit { report("stopped"); player.close(); music.close() }
+every 1 {
+    if player_ != none { idle += 1; if now() - player_.told > 10 and player.length > 0 { report(player.paused ? "paused" : "playing") } }
+    if remark != none and now() - remark.at > 4 { remark = none }
+}
+func oops(e) { remark = [text: t(str(e)), at: now()] }
+
+component side_() { let p = trail[1] ?? trail[0]
+    sidebar(width: 222) {
+        search($find) { v in spawn { seek_() } }
+        gap(4)
+        sideItem("Home", symbol: "house", selected: p.kind == "home" and find == "") { home() }
+        if not libs.empty { section("Library") }
+        for l in libs { let x = l; sideItem((x.title), symbol: SIGNS[x.type], selected: p.kind == "lib" and p.id == x.key and find == "") { lib(x) }.id(x.key) }
+        gap(10); section("Plex")
+        if servers.count > 1 { sideItem("Servers", symbol: "hard-drives", selected: false) { net = [state: "servers"] } }
+        sideItem("Settings", symbol: "gear-six", selected: p.kind == "settings" and find == "") { trail = [[kind: "home"]]; go_([kind: "settings"]) }
+    }
+}
+component wrong_(p) { nothing("warning-circle", "This did not work", p.wrong) { button("Try again") { p.wrong = none; spawn { load_(p) } } } }
+component libPage(p) {
+    column(gap: 0, align: .fill) {
+        header((p.name)) { toggle_(p); picker(SORTS.map({ [id: it[0], name: it[1]] }), p.sort) { v in p.sort = v; again(p) } }
+        if p.wrong != none and p.list == none { wrong_(p) } else if p.list == none { stack { ring(none, 32) }.fill() } else if p.list.empty { nothing(SIGNS[p.type], "Nothing here", "") }
+        else { scroll { column(gap: 18, align: .fill) {
+            grid(min: 146, gap: 18) { for m in p.list { card_(m).id(m.ratingKey) } }
+            if p.list.count < p.all { row { gap(); ring(none, 24).id("more" + str(p.list.count)).onShow { spawn { more_(p) } }; gap() } }
+        }.padding(24, 6).padding(bottom: 26) }.fill().id("lib" + p.id + p.sort + str(p.fresh)) }
+    }.fill()
+}
+component toggle_(p) { if p.type != "artist" { row(gap: 8) { small("Not seen yet"); toggle(p.fresh) { v in p.fresh = v; again(p) } } } }
+component chip(s) { text((s), 12).weight(550).color(.text2).padding(9, 4).round(8).background(.field) }
+component itemPage(p) { let m = p.m; let t_ = m.type; let sq = t_ in ["artist", "album"]
+    if p.wrong != none { wrong_(p) } else { scroll { column(gap: 22, align: .fill) {
+        stack {
+            let a = pic(m.art ?? m.grandparentArt ?? m.parentArt, 700, 340); stack { if a != "" { photo(a).fill().enter(.fade) } }.fill().opacity(0.42)
+            stack { gap() }.fill().background(gradient("window/0.25", .window))
+            row(gap: 26, align: .end) {
+                paint_(m, t_ == "episode" ? m.grandparentThumb ?? m.thumb : m.thumb ?? m.parentThumb, 180, sq ? 180 : 270).size(180, sq ? 180 : 270).round(t_ == "artist" ? 90 : 12).clip().shadow(26, 10, #00000060)
+                column(gap: 11, align: .start) {
+                    if t_ in ["episode", "season", "album"] { text((t_ == "episode" ? m.grandparentTitle ?? "" : m.parentTitle ?? ""), 14).weight(600).color(.accent).press(0.96).onTap { let k = t_ == "episode" ? m.grandparentRatingKey : m.parentRatingKey; if k != none { go_([kind: "item", id: k, m: [type: t_ == "album" ? "artist" : "show", title: "", ratingKey: k]]) } } }
+                    text((m.title ?? ""), 30).weight(720).lines(3)
+                    row(gap: 7) { if t_ == "episode" { chip(num_(m)) }; if m.year != none { chip(str(m.year)) }; if m.duration != none and t_ in ["movie", "episode"] { chip(long(m.duration)) }; if m.contentRating != none { chip(m.contentRating) }; let r = m.audienceRating ?? m.rating; if r != none { chip("★ " + str(r.round(to: 1))) }; let v = m.Media?.first; if v?.videoResolution != none { chip(v.videoResolution == "4k" ? "4K" : v.videoResolution.number() != none ? v.videoResolution + "p" : v.videoResolution.upper()) } }
+                    if not (m.Genre ?? []).empty { text((m.Genre.take(5).map({ it.tag }).join(", ")), 13).color(.text2) }
+                    row(gap: 9) {
+                        if t_ in ["movie", "episode"] { button(begun(m) ? t("Go on, {} left", long(m.duration - m.viewOffset)) : t("Play"), symbol: "play.fill", style: .main) { start_(m) }; if begun(m) { button("From the start", symbol: "arrow-counter-clockwise") { start_(m, 0) } } }
+                        if t_ in ["show", "season"] { button("Play the next one", symbol: "play.fill", style: .main) { start_(m) } }
+                        if t_ == "album" { button("Play", symbol: "play.fill", style: .main) { hear_(p.kids ?? [], 0) }; button("Mixed", symbol: "shuffle") { hear_((p.kids ?? []).shuffled(), 0) } }
+                        if not sq { let s = seen_(m); iconButton(s ? "check-circle.fill" : "check-circle", tip: s ? "Mark as not seen" : "Mark as seen", on: s) { mark(m, not s) } }
+                    }
+                }.fillWidth()
+            }.padding(28, 24).padding(top: 66)
+        }.fillWidth().height(sq ? 270 : 360)
+        column(gap: 22, align: .fill) {
+            if (m.summary ?? "") != "" { text((m.summary), 14).leading(1.5).maxWidth(820) }
+            if t_ == "show" {
+                if p.kids == none { ring(none, 24) } else { scroll(across: true) { row(gap: 8) { for s in p.kids { let x = s; let on = p.season?.ratingKey == x.ratingKey; button((x.title), style: on ? .main : .soft) { spawn { try { season_(p, x) } catch e { oops(e) } } } } } }.height(40); for e in p.eps ?? [] { episode(e).id(e.ratingKey).enter(.up) } }
+            }
+            if t_ == "season" { for e in p.kids ?? [] { episode(e).id(e.ratingKey) } }
+            if t_ == "artist" { heading("Albums"); grid(min: 146, gap: 18) { for a in p.kids ?? [] { card_(a).id(a.ratingKey) } } }
+            if t_ == "album" { let l = p.kids ?? []; group { for i, s in l { let n = i; let on = queue_[nth]?.ratingKey == s.ratingKey; row(gap: 14) { if on { symbol("speaker-high.fill", 15).color(.accent).width(24) } else { text(str(s.index ?? n + 1), 13).color(.text2).digits().width(24) }; text((s.title ?? ""), 13.5).weight(on ? 650 : 450).fillWidth().lines(1); small(clockText((s.duration ?? 0) / 1000)) }.padding(14, 9).hover().press(0.99).onTap { hear_(l, n) }.id(s.ratingKey) } } }
+            if not (m.Role ?? []).empty { column(gap: 10, align: .fill) { heading("With"); scroll(across: true) { row(gap: 16, align: .start) { for r in m.Role.take(20) { column(gap: 5, align: .center) { stack { text(((r.tag ?? "?").slice(0, 1)), 22).weight(600).color(.text2); if (r.thumb ?? "").starts("http") { photo(r.thumb).fill() } }.size(74, 74).round(37).clip().background(.field); text((r.tag ?? ""), 12).weight(600).lines(2).center(); text((r.role ?? ""), 11.5).color(.text2).lines(2).center() }.width(98) } } }.height(150) } }
+            let d = [["Directed by", m.Director], ["Written by", m.Writer]].filter({ not (it[1] ?? []).empty }); if not d.empty or m.studio != none { group { for x in d { info_(x[0], x[1].map({ it.tag }).join(", ")) }; if m.studio != none { info_("Studio", m.studio) }; let v = m.Media?.first; if v != none and t_ in ["movie", "episode"] { info_("File", [v.container, v.videoCodec, v.audioCodec, v.width != none ? str(v.width) + " × " + str(v.height) : none].filter({ it != none }).join(", ").upper()) } } }
+        }.padding(28, 0).padding(bottom: 34)
+    } }.fill().id("item" + p.id) }
+}
+component info_(name, v) { row(gap: 12) { text(name, 13).color(.text2); gap(); text((v), 13).lines(3) }.padding(14, 9) }
+component episode(e) { row(gap: 16) {
+    stack { paint_(e, e.thumb, 176, 99).fill(); if begun(e) { stack { progress(e.viewOffset / e.duration).fillWidth() }.padding(8, 0).fillWidth().at(0.5, 1).offset(0, -7) }; if seen_(e) { stack { symbol("check.bold", 10).color(#ffffff) }.size(20, 20).round(10).background(#000000a0).at(1, 0).offset(-6, 6) } }.size(176, 99).round(9).clip()
+    column(gap: 4, align: .start) { text((str(e.index ?? "") + ". " + (e.title ?? "")), 14).weight(600).lines(1); small(e.duration != none ? long(e.duration) : ""); text((e.summary ?? ""), 12.5).color(.text2).lines(3) }.fillWidth()
+}.padding(9).round(14).hover().press(0.985).onTap { start_(e) }.context { command("Play", symbol: "play") { start_(e) }; command("Show everything", symbol: "info") { see(e) }; let s = seen_(e); command(s ? "Mark as not seen" : "Mark as seen", symbol: "check") { mark(e, not s) } } }
+component settingsPage() { column(gap: 0, align: .fill) { header("Settings") {}
+    scroll { column(gap: 18, align: .fill) {
+        group("Plex") { if who != none { setting("Signed in as") { text((who.name), 13.5).weight(600) } }; setting("Server") { text((net.name ?? ""), 13.5).weight(600) }; setting("The way there") { text(near ? "In the same house" : "Over the internet", 13).color(.text2) } }
+        group("Films") { let l = QUALITIES.map({ [id: it[0], name: it[1]] }); setting("Quality at home") { picker(l, $me_.quality) }; setting("Quality from afar", sub: "The server makes the film smaller on the way.") { picker(l, $me_.far) }; setting("Go on with the next episode") { toggle($me_.next) } }
+        row { button("Sign out", style: .red) { if confirm("Sign out?", "The sign-in goes from this computer. Your server stays as it is.", yes: "Sign out", red: true) { out() } }; gap() }
+        infoBody()
+    }.padding(24, 6).padding(bottom: 30).maxWidth(700) }.fill()
+}.fill() }
+component homePage() { column(gap: 0, align: .fill) { header("") {}
+    if shelves.empty { if net.ready == true { nothing("app", "Nothing here yet", "Add films, series or music to your Plex server, and they stand here.") } else { stack { ring(none, 32) }.fill() } }
+    else { scroll { column(gap: 26, align: .fill) { text((net.name ?? "Plex"), 27).weight(700).padding(24, 0); for s in shelves { shelf_(s).id(s.name) } }.padding(0, 4).padding(bottom: 26) }.fill().id("home") }
+}.fill() }
+component foundPage() { column(gap: 0, align: .fill) { header("Search") {}; if found == none { stack { ring(none, 28) }.fill() } else if found.empty { nothing("magnifying-glass", "Nothing found", "") } else { scroll { column(gap: 26, align: .fill) { for s in found { shelf_(s).id(s.name) } }.padding(0, 6).padding(bottom: 26) }.fill() } }.fill() }
+component toast() { row(gap: 10) { symbol("warning.fill", 16).color(#ff9f0a); text((remark.text), 13).weight(550).lines(3).maxWidth(420) }.padding(16, 10).round(10).glass(.panel).border(.line, 1).shadow(20, 8) }
+
+let STEPS = [["Open plex.tv/link in a browser, also on your phone", "globe"], ["Sign in with your Plex account", "user-circle"], ["Write this code there", "keyboard"]]
+component welcome() { let s = net.state
+    stack { stack { gap() }.fill().background(app.dark ? gradient(#2b2410, #101014, kind: "slant") : gradient(#fdf3d8, #f7f7fa, kind: "slant"))
+        if s == "start" { column(gap: 14, align: .center) { appIcon(76).round(18); ring(none, 26); if net.name != none { text((t("Looking for {}…", net.name)), 13.5).color(.text2) } } }
+        else if s == "lost" { nothing("cloud-slash", "The server cannot be reached", net.text ?? "") { row(gap: 8) { button("Try again", style: .main) { net = [state: "start"]; begin_() }; if servers.count > 1 { button("Another server") { net = [state: "servers"] } }; button("Sign out", style: .plain) { out() } } } }
+        else if s == "servers" { column(gap: 14, align: .fill) { text(servers.empty ? "No server" : "Which server?", 22).weight(650); if servers.empty { text("This account has no Plex server, and nobody shares one with it.", 13.5).color(.text2); row(gap: 8) { button("Look again", style: .main) { spawn { arrive() } }; button("Sign out", style: .plain) { out() } } }; for x in servers { let v = x; row(gap: 13) { symbol("hard-drives", 22).color(v.on ? .accent : .text3); column(gap: 1, align: .start) { text((v.name), 14.5).weight(600); small(v.own ? t("Yours") : t("Shared with you")) }.fillWidth(); symbol("caret-right", 14).color(.text3) }.padding(15, 12).round(14).background(.card).border(.line, 1).hover().press(0.98).onTap { spawn { choose(v) } } } }.width(400) }
+        else { row(gap: 56) {
+            column(gap: 18) { appIcon(76).round(18).enter(.pop); text("Plex", 34).weight(750); small(t("for astraOS"))
+                if door.by == "code" { column(gap: 13, align: .start) { for i, x in STEPS { row(gap: 13) { stack { symbol(x[1], 19).color(#e5a00d) }.size(38, 38).round(10).background(#e5a00d22); text(x[0], 14).weight(500).maxWidth(270) }.enter(.up) } } } else { text(t("The films, series and music of your server, at home on astraOS."), 15).color(.text2) }
+                small(t("Unofficial. Not affiliated with Plex, Inc.")); button("App Info", style: .plain) { open("info") }.offset(-15, 0) }.width(330)
+            column(gap: 14, align: .fill) {
+                if door.by == "code" {
+                    row(gap: 9) { gap(); if door.code == "" { ring(none, 30) } else { for i, c in (0..door.code.count).map({ n in door.code.slice(n, n + 1) }) { stack { text((c), 34).weight(700).mono() }.size(62, 76).round(14).background(.card).border(.line, 1).id(door.code + str(i)).enter(.pop) } }; gap() }.height(90)
+                    if door.wrong != "" { text((door.wrong), 12.5).color(.red).center().enter(.pop) }
+                    if door.code == "" and door.wrong != "" { button("Try again") { code_() } } else { button("Open plex.tv/link", style: .main, disabled: door.code == "") { app.open("https://www.plex.tv/link/?pin=" + door.code) } }
+                    button("I know the address of my server", style: .plain) { turn_ += 1; door.by = "address"; door.wrong = "" }
+                } else {
+                    text("Your server", 21).weight(650); text("The address in your network. A token is only needed if the server asks for one.", 13.5).color(.text2)
+                    field($door.url, hint: "192.168.1.20", onEnter: { spawn { byAddress(door.url, door.token) } }).focus().id("a"); field($door.token, hint: "X-Plex-Token", secret: true, onEnter: { spawn { byAddress(door.url, door.token) } }).id("k")
+                    if door.wrong != "" { text((door.wrong), 12.5).color(.red).enter(.pop) }
+                    row(gap: 8) { button("Back", style: .plain) { code_() }; gap(); button(door.busy ? "One moment…" : "Continue", style: .main, disabled: door.busy) { spawn { byAddress(door.url, door.token) } } }
+                }
+            }.width(330)
+        } }
+    }.fill()
+}
+
+// What it is, who made what, and that Plex did not
+let WHAT = [
+    ["Not affiliated", "This is not an official app. Plex, Inc. neither made, approves nor supports it. “Plex” and its logo are trademarks of Plex, Inc. and only say which server the app connects to."],
+    ["Your server and nobody else", "You sign in at plex.tv; the app never sees your password. It speaks with plex.tv to find your servers, and then only with your server. The sign-in is kept on this computer, where other apps cannot read it."],
+    ["Made with", "The interface that Plex describes for apps, and mpv, the player of astraOS, by its contributors (GPL 2 or later). No code of Plex is in it."],
+    ["What it cannot do", "Photos, live television, downloads, and the free films and series of Plex itself are only in Plex’s own apps."],
+    ["Free software", "GNU GPL 3 or later. The icon belongs to Plex, Inc."]]
+component fact(name, words_) { column(gap: 3, align: .start) { text(name, 12.5).weight(600); text(words_, 12.5).color(.text2) }.fillWidth() }
+component infoBody() { column(gap: 14, align: .fill) {
+    row(gap: 14) { appIcon(60).round(14).enter(.pop); column(gap: 2, align: .start) { text("Plex (for astraOS)", 16).weight(650); small(t("Version {}", app.version)); small(t("An unofficial app, not affiliated with {}.", "Plex, Inc.")) } }
+    column(gap: 13, align: .start) { for f in WHAT { fact(t(f[0]), t(f[1])) } }.padding(18, 16).round(14).background(.field).fillWidth()
+    for l in [["Source of this app", "https://github.com/tsryzenstech/plex-for-astraos"], ["Plex", "https://www.plex.tv"], ["The interface of Plex", "https://developer.plex.tv"], ["mpv", "https://mpv.io"]] { row(gap: 9) { symbol("arrow-square-out", 16).color(.text2); text(l[0], 13) }.padding(10, 7).round(8).hover().press(0.97).onTap { app.open(l[1]) } }
+} }
+window info "App Info", width: 480, height: 620, minWidth: 380 { scroll { infoBody().padding(22).padding(top: 48) }.fill() }
+
+window main "Plex (for astraOS)", width: 1160, height: 760, minWidth: 780, minHeight: 480 {
+    if player_ != none { screen_() } else { let p = here()
+        stack {
+            if net.state != "online" { welcome() } else { split { side_()
+                column(gap: 0, align: .fill) {
+                    stack {
+                        if find.trim().count > 1 { foundPage() } else if p.kind == "home" { homePage() } else if p.kind == "lib" { libPage(p) } else if p.kind == "settings" { settingsPage() } else { itemPage(p) }
+                        if p.kind == "item" and find.trim() == "" { iconButton("caret-left.bold", tip: "Back") { back() }.background(.card).round(10).at(0, 0).offset(16, 12) }
+                    }.fill()
+                    if not queue_.empty { divider(); tuneBar().enter(.up).exit(.down) }
+                } } }
+            if remark != none { toast().at(0.5, 0).offset(0, 62).enter(.pop).exit(.fade) }
+        }.fill()
+    }
+}
+menu "Playback" {
+    let on = player_ != none
+    command("Play or Pause", symbol: "play", keys: "cmd+p", disabled: not on and queue_.empty) { if on { player.toggle() } else { music.toggle() } }
+    command("10 seconds back", keys: "cmd+left", disabled: not on) { player.skip(-10) }
+    command("10 seconds on", keys: "cmd+right", disabled: not on) { player.skip(10) }
+    line()
+    command(tiny_ ? "Large window" : "Small window", symbol: "picture-in-picture", keys: "cmd+shift+f", disabled: not on) { small_() }
+    command("Full Screen", symbol: "corners-out", keys: "cmd+f") { win.full() }
+}
+menu "Go" {
+    let on = net.state == "online"
+    command("Back", symbol: "caret-left", keys: "cmd+[", disabled: not on) { back() }
+    command("Home", symbol: "house", keys: "cmd+1", disabled: not on) { shut(); home() }
+    for i, l in libs.take(8) { let x = l; command((x.title), symbol: SIGNS[x.type], keys: "cmd+" + str(i + 2)) { shut(); lib(x) } }
+    line()
+    command("App Info", symbol: "info") { open("info") }
+}
