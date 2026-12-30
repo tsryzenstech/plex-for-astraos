@@ -10,13 +10,22 @@ itself, with **Bubble Motion**, its springs.
 > supports it. "Plex" and its logo are trademarks of Plex, Inc.; they are used here only to say which
 > server the app connects to.
 
+## How it looks
+
+The arrangement follows Plex's new apps: the window takes the four colours of the film under the pointer, its
+picture goes over into them, the title stands large (with its own lettering, if the server has it), and Home,
+Libraries, Search and the Watchlist are in one bar at the top. It is drawn anew in Lyra; no code and no
+pictures of Plex are in it.
+
 ## What it does
 
 - Signs in with a short code at [plex.tv/link](https://plex.tv/link): the app never sees the password.
   Or straight to a server in the same network, by its address.
 - Changes between the users of your Plex Home, with their PIN: each has their own list, and sees what they
   may see. The app remembers the last one, or asks each time it opens.
-- Continue watching, what is new, the libraries with sorting and "not seen yet", search.
+- Continue watching, what is new, search; each library with what the server recommends, all of it by genre,
+  order and "not seen yet", and its collections.
+- Your Watchlist: the bookmark on a film or a series, and a page with all of them.
 - Films, seasons and episodes, with marks for what has been seen; the server learns where you stopped.
 - Its own player: languages, subtitles (also those beside the film), skip the intro and the credits, the
   next episode, a small window that stays on top, and a quality for home and one for elsewhere.

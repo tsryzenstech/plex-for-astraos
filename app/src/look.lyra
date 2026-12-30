@@ -1,0 +1,78 @@
+// How it looks: the whole window in four colours of the film that is shown, white pills, round buttons.
+// The arrangement is that of the new apps of Plex; nothing of theirs is in it.
+let GOLD = #f0b323
+let PALE = #ffffffc8
+let DIM = #ffffff8c
+let FILM = #ffffff1e      // behind a pill
+let CALM = [topLeft: "2a1d55", topRight: "4a1d52", bottomLeft: "10121f", bottomRight: "123340"]
+state mood = CALM         // the four colours
+state hero = none         // the film that is shown large
+state over = ""           // the card under the pointer
+var want = ""
+var tints = [:]
+var fulls = [:]
+
+func two_(s, i) { let h = "0123456789abcdef"; let c = s.lower(); return ((h.index(c.slice(i, i + 1)) ?? 0) * 16 + (h.index(c.slice(i + 1, i + 2)) ?? 0)) / 255 }
+/// One colour, or the one between two; a bright one is taken back, since white words stand on it.
+func ink_(a, b, see = 1) {
+    let r = (two_(a, 0) + two_(b, 0)) / 2; let g = (two_(a, 2) + two_(b, 2)) / 2; let l = (two_(a, 4) + two_(b, 4)) / 2
+    let k = r * 0.3 + g * 0.59 + l * 0.11; let d = k > 0.27 ? 0.27 / k : 1
+    return rgb(r * d, g * d, l * d, see)
+}
+/// Some answers have one thing where others have a list with one thing.
+func one_(u) { return u == none ? none : json(u, line: true).starts("[") ? u.first : u }
+/// The colours of a film: the server knows them, or finds them in its picture.
+func tint_(m) {
+    let k = str(m.ratingKey ?? m.guid ?? ""); let c = tints[k]; if c != none { return c }
+    var v = one_(m.UltraBlurColors); let a = backOf_(m)
+    if v == none and a != none { v = one_((try api("/services/ultrablur/colors", [url: a]))?.UltraBlurColors) }
+    if v?.topRight == none or v?.bottomLeft == none or v?.bottomRight == none { v = CALM }
+    tints[k] = v; return v
+}
+func backOf_(m) { return m.art ?? m.grandparentArt ?? m.parentArt ?? m.thumb }
+/// All that the server knows about it: the lists say only the half.
+func full_(m) { let k = str(m.ratingKey ?? ""); let c = fulls[k]; if c != none { return c }; let f = (try api("/library/metadata/" + k))?.Metadata?.first; if f == none { return m }; fulls[k] = f; return f }
+func show_(m) { let f = full_(m); mood = tint_(f); hero = f }
+/// The pointer rests on a card: the window takes its colours.
+func rest_(m, id, near_) {
+    if not near_ { if over == id { over = "" }; if want == id { want = "" }; return }
+    over = id; want = id; let x = m
+    if here().kind == "home" or here().kind == "lib" and here().tab == "for" { spawn { sleep(0.45); if want == id and hero?.ratingKey != x.ratingKey { show_(x) } } }
+}
+
+/// Behind everything. The picture goes over into the colours, without an edge.
+component sky_(m) { let c = mood; let w = win.width; let h = win.height; let a = m == none ? "" : pic(backOf_(m), 900, 506)
+    stack {
+        stack { gap() }.fill().background(gradient(ink_(c.topLeft, c.topRight), ink_(c.bottomLeft, c.bottomRight)))
+        if a != "" {
+            stack { photo(a).fill().id(a).enter(.fade).exit(.fade) }.size(w * 0.857, h * 0.714).at(1, 0)
+            let l = [1, 1, 0.86, 0.58, 0.3, 0.12, 0.05, 0.05].map({ ink_(c.topLeft, c.bottomLeft, it) }); stack { gap() }.fill().background(gradient(l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], kind: "across"))
+            let d = [0.42, 0.1, 0.16, 0.5, 0.86, 1, 1, 1].map({ ink_(c.bottomLeft, c.bottomRight, it) }); stack { gap() }.fill().background(gradient(d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]))
+        }
+        for b in [["topLeft", -1, -1, 0.9], ["bottomLeft", -1, 1, 0.9], ["bottomRight", 1, 1, 0.95], ["topRight", 1, -1, a == "" ? 0.95 : 0.12]] { stack { gap() }.size(w * 1.5, h * 1.5).background(gradient(ink_(c[b[0]], c[b[0]], b[3]), ink_(c[b[0]], c[b[0]], b[3] * 0.45), ink_(c[b[0]], c[b[0]], 0), kind: "round")).at(0.5, 0.5).offset(b[1] * w / 2, b[2] * h / 2) }
+    }.fill().clip().id(c.topLeft + c.bottomRight + a).enter(.fade).exit(.fade)
+}
+
+// Pills and round buttons
+component nav_(name, sym, on, run) { row(gap: 8) { symbol(on ? sym + ".fill" : sym, 17).color(#ffffff); if name != "" { text(name, 14).weight(600).color(#ffffff) } }.padding(14, 0).height(36).round(18).background(on ? #ffffff14 : .clear).border(on ? #ffffffd0 : .clear, 1.5).hover(#ffffff1c).press(0.93).onTap { run() } }
+component tab_(name, on, run) { text(name, 14).weight(600).color(on ? #ffffff : PALE).padding(16, 8).round(18).border(on ? #ffffffc0 : .clear, 1.5).background(on ? #ffffff12 : .clear).hover(#ffffff16).press(0.94).onTap { run() } }
+component chip_(name, sym = "") { row(gap: 7) { if sym != "" { symbol(sym, 14).color(#ffffff) }; text(name, 13).weight(600).color(#ffffff); symbol("caret-down", 11).color(PALE) }.padding(13, 0).height(32).round(16).background(FILM).hover(#ffffff14).press(0.95) }
+component white_(name, sym, run) { row(gap: 10) { symbol(sym, 16).color(#101014); text(name, 14.5).weight(650).color(#101014).lines(1) }.center().padding(26, 0).height(44).minWidth(168).round(22).background(#ffffff).shadow(16, 5, #00000040).press(0.95).onTap { run() } }
+component gray_(name, sym, run) { row(gap: 9) { symbol(sym, 15).color(#ffffff); text(name, 14).weight(600).color(#ffffff).lines(1) }.center().padding(20, 0).height(44).round(22).background(FILM).hover(#ffffff18).press(0.95).onTap { run() } }
+component disc_(sym, words_, on, run) { stack { symbol(on ? sym + ".fill" : sym, 20).color(on ? GOLD : #ffffff) }.size(44, 44).round(22).background(FILM).hover(#ffffff1c).press(0.86).tip(words_).onTap { run() } }
+component mark_box(s) { text((s), 11.5).weight(700).color(#ffffff).padding(7, 3).round(5).background(#00000066) }
+component gauge_(v) { stack { stack { gap() }.fill().background(#ffffff50); stack { gap() }.size(max(4, 100 * v), 4).background(GOLD).at(0, 0.5) }.size(100, 4).round(2).clip() }
+
+// The film, large
+func logo_(m) { let i = (m.Image ?? []).find({ it.type == "clearLogo" and (it.url ?? "") != "" }); return i == none ? "" : i.url.starts("http") ? i.url : file(i.url) }
+func stars_(m) { return [[m.rating, m.ratingImage ?? ""], [m.audienceRating, m.audienceRatingImage ?? ""]].filter({ it[0] != none }).map({ x in let r = x[1].has("rottentomatoes"); [r ? (x[1].has("spilled") or x[1].has("upright") ? "popcorn" : "circle") : "star", r ? str(round_(x[0] * 10)) + "%" : str(x[0].round(to: 1)), x[1].before(":")] }).unique() }
+component name_(m, z = 42) { let l = m.type in ["movie", "show"] ? logo_(m) : ""; if l != "" { stack(align: .start) { image(l).fit().size(330, 104) }.size(330, 104).id(l).enter(.up) } else { text((top(m)), z).weight(780).color(#ffffff).lines(2).leading(1.05).id("n" + str(m.ratingKey)).enter(.up) } }
+component facts_(m) { row(gap: 12) {
+    if m.contentRating != none { mark_box(m.contentRating) }; if m.type == "episode" { text((num_(m)), 13.5).weight(600).color(#ffffff) }
+    for s in [m.year != none ? str(m.year) : "", m.duration != none and m.type in ["movie", "episode"] ? long(m.duration) : m.type == "show" and m.childCount != none ? under(m) : "", (m.Genre ?? []).take(3).map({ it.tag }).join(", ")] { if s != "" { text((s), 13.5).weight(550).color(PALE).lines(1) } }
+} }
+component large_(m, side = 40) { column(gap: 11, align: .start) {
+    name_(m); if m.type in ["episode", "season"] { text((m.title ?? ""), 17).weight(600).color(#ffffff).lines(1) }
+    facts_(m); text((m.summary ?? ""), 13.5).color(PALE).leading(1.42).lines(2).maxWidth(540)
+    if not (m.Role ?? []).empty { text((m.Role.take(4).map({ it.tag }).join(", ")), 13).color(DIM).lines(1).maxWidth(540) }
+}.padding(left: side).padding(right: 30) }

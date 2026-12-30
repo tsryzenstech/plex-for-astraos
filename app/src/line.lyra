@@ -96,7 +96,7 @@ func become(p, pin = "") {
             if there == none { throw t("This server is not shared with {}", p.name) }
         }
         shut(); music.stop(); queue_ = []; libs = []; shelves = []; find = ""; found = none; trail = [[kind: "home"]]
-        me_.user = p.id; who = p; secret.set("user", there ?? k); pick = none
+        me_.user = p.id; who = p; secret.set("user", there ?? k); secret.set("own", k); pick = none; hero = none; wished = none; tints = [:]; fulls = [:]
         if there != none { key_ = there; inside_(net.name) } else { net = [state: "start"]; search_() }
     } catch e { if pick != none { pick.busy = false; pick.wrong = str(e) } else { net = [state: "lost", text: str(e)] } }
 }
@@ -144,10 +144,10 @@ func byAddress(u, k) {
 }
 func inside_(name) { net = [state: "online", name: name]; trail = [[kind: "home"]]; loadHome() }
 func out(s = "") {
-    shut(); music.stop(); queue_ = []; secret.set("token", ""); secret.set("server", ""); secret.set("user", ""); me_.user = ""; people = []; pick = none; base = ""; key_ = ""; me_.server = ""; me_.address = ""; servers = []; who = none; libs = []; shelves = []; trail = [[kind: "home"]]
+    shut(); music.stop(); queue_ = []; secret.set("token", ""); secret.set("server", ""); secret.set("user", ""); secret.set("own", ""); me_.user = ""; people = []; pick = none; hero = none; wished = none; mood = CALM; tints = [:]; fulls = [:]; base = ""; key_ = ""; me_.server = ""; me_.address = ""; servers = []; who = none; libs = []; shelves = []; trail = [[kind: "home"]]
     net = [state: "door"]; code_(); door.wrong = s
 }
 
 /// A picture of the server in the size in which it is shown.
-func pic(p, w, h) { return p == none or p == "" or base == "" ? "" : base + "/photo/:/transcode" + query([width: w * 2, height: h * 2, minSize: 1, upscale: 1, url: p]) + (key_ == "" ? "" : "&X-Plex-Token=" + key_.url()) }
+func pic(p, w, h) { if (p ?? "").starts("http") { return p }; return p == none or p == "" or base == "" ? "" : base + "/photo/:/transcode" + query([width: w * 2, height: h * 2, minSize: 1, upscale: 1, url: p]) + (key_ == "" ? "" : "&X-Plex-Token=" + key_.url()) }
 func file(p) { return base + p + (p.has("?") ? "&" : "?") + "X-Plex-Token=" + key_.url() }

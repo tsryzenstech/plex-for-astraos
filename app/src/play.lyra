@@ -91,11 +91,11 @@ func tune(i) { if i < 0 or i >= queue_.count { music.stop(); queue_ = []; return
 func sing(k) { music.load(file(k), 0); music.paused = false }
 func songOver() { let m = queue_[nth]; if m != none { mark_(m) }; tune(nth + 1) }
 component tuneBar() { let m = queue_[nth]; if m != none {
-    row(gap: 13) {
+    stack { row(gap: 13) {
         paint_(m, m.thumb ?? m.parentThumb ?? m.grandparentThumb, 44, 44).size(44, 44).round(8).clip()
         column(gap: 1, align: .start) { text((m.title ?? ""), 13).weight(600).lines(1); text(([m.grandparentTitle, m.parentTitle].filter({ it != none }).join(" · ")), 12).color(.text2).lines(1) }.width(220)
         iconButton("skip-back.fill", tip: "Previous") { if music.pos > 4 { music.seek(0) } else { tune(max(0, nth - 1)) } }; iconButton(music.paused ? "play.fill" : "pause.fill") { music.toggle() }.scale(1.25); iconButton("skip-forward.fill", tip: "Next") { tune(nth + 1) }
         text(clockText(music.pos), 12).digits().color(.text2); slider(music.length > 0 ? music.pos / music.length : 0) { v in music.seek(v * music.length) }.fillWidth(); text(clockText(music.length), 12).digits().color(.text2)
         symbol("speaker-high", 16).color(.text2); slider(music.volume, from: 0, to: 100) { v in music.set("volume", v) }.width(80); iconButton("x", tip: "Stop") { music.stop(); queue_ = [] }
-    }.padding(16, 10).background(.card)
+    }.padding(16, 10).round(16).glass(.thick).fillWidth() }.padding(16, 0).padding(bottom: 14)
 } }
