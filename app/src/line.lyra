@@ -84,7 +84,7 @@ func become(p, pin = "") {
     if pick != none { pick.busy = true; pick.wrong = "" }
     let main = me_.address == "" ? secret.get("token") ?? "" : secret.get("server") ?? ""
     try {
-        let r = http.post(SITE + "/home/users/" + p.id.url() + "/switch" + (pin == "" ? "" : "?pin=" + pin.url()), form: [:], headers: heads(main), wait: 20)
+        let r = http.post(SITE + "/home/users/" + p.id.url() + "/switch" + (pin == "" ? "" : "?pin=" + pin.url()), form: ["X-Plex-Client-Identifier": me_.client], headers: heads(main), wait: 20)   // (an empty form would be sent as a GET, which Plex answers with 404)
         if r.status in [401, 403] and p.lock { if pick != none { pick.busy = false; pick.pin = ""; pick.n += 1; pick.wrong = t("That is not the right PIN") }; return }
         let k = r.ok ? (try r.text.json())?.authToken : none
         if k == none { throw t("Plex does not let this user in ({})", r.status) }
