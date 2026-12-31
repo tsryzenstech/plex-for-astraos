@@ -57,6 +57,18 @@ func code_() {
         } catch e { if turn_ == mine { door.wrong = str(e) } }
     }
 }
+/// With the name and the password of the account. They go to plex.tv, once, and nowhere else; what comes back is the key.
+func byName(name, word, code) {
+    if name.trim() == "" or word == "" or door.busy { return }
+    door.busy = true; door.wrong = ""; turn_ += 1
+    try {
+        let f = [login: name.trim(), password: word, rememberMe: "true"]; if code.trim() != "" { f.verificationCode = code.trim() }
+        let r = http.post(SITE + "/users/signin", form: f, headers: heads(), wait: 20); let j = try r.text.json(); let n = j?.errors?.first?.code
+        if j?.authToken != none { secret.set("token", j.authToken); door.busy = false; door.word = ""; door.code2 = ""; arrive(); return }
+        if n == 1029 { if door.two == true { door.wrong = t("That is not the right code") }; door.two = true } else if r.status in [401, 403] { door.wrong = t("The name or the password is not right") } else if r.status == 429 { door.wrong = t("Too many tries. Wait a little.") } else { door.wrong = t("The server answers with a fault ({})", r.status) }
+    } catch e { door.wrong = str(e) }
+    door.busy = false
+}
 func arrive() {
     net = [state: "start"]
     let k = secret.get("token") ?? ""

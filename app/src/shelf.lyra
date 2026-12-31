@@ -107,8 +107,8 @@ component paint_(m, p, w, h) { let u = pic(p, w, h); stack {
     stack { text((top(m)), max(11, min(17, w / 9))).weight(650).color(#ffffffcc).center().lines(3) }.padding(10).fill().background(gradient(#ffffff26, #00000040, kind: "slant"))
     if u != "" { photo(u).fill().enter(.fade) }
 } }
-component card_(m, wide = false, of = "") {
-    let sq = m.type in ["artist", "album", "track"]; let w = wide ? 262 : 142; let h = wide ? 148 : sq ? 142 : 213; let id = of + str(m.ratingKey); let on = over == id; let rd = m.type == "artist" ? w / 2 : 8
+component card_(m, wide = false, of = "", z = none) {
+    let sq = m.type in ["artist", "album", "track"]; let w = z ?? (wide ? 262 : 142); let h = z == none ? (wide ? 148 : sq ? 142 : 213) : wide ? z * 0.5625 : sq ? z : z * 1.5; let id = of + str(m.ratingKey); let on = over == id; let rd = m.type == "artist" ? w / 2 : 8
     let p = wide ? (m.type == "episode" ? m.thumb ?? m.grandparentArt : m.art ?? m.thumb) : m.type == "episode" ? m.grandparentThumb ?? m.thumb : m.type == "season" ? m.thumb ?? m.parentThumb : m.thumb
     column(gap: 8, align: .start) {
         stack {

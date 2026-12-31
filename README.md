@@ -41,6 +41,11 @@ apps.
 - [mpv](https://mpv.io), by its contributors (GPL 2 or later): the player that comes with astraOS shows
   the films. It is part of the system, not of this package.
 
+## On phones
+
+The phone version is written in Lyra too (`app/phone/src`): the same way to the server (`app/src/line.lyra`), with pages laid
+out for a phone, the users of the server, going on where one stopped, and a player that turns with the phone.
+
 ## Building
 
 The app has no program of its own: `app/` is all of it.
