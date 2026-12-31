@@ -45,6 +45,8 @@ apps.
 
 The phone version is written in Lyra too (`app/phone/src`): the same way to the server (`app/src/line.lyra`), with pages laid
 out for a phone, the users of the server, going on where one stopped, and a player that turns with the phone.
+There [ExoPlayer](https://developer.android.com/media/media3) (AndroidX Media3, Apache-2.0) plays, as part of the player that astraOS
+puts around the app.
 
 ## Building
 
