@@ -3,6 +3,7 @@ app "Plex (for astraOS)"
 // How it speaks with Plex, what it keeps and how it plays is in the files beside the one of the computer.
 state remark = none
 state asked_ = ""
+state side_ = ""
 
 on start { player.over = { over_() }; music.over = { songOver() }; if (secret.get("token") ?? "") == "" and me_.address == "" { net = [state: "door"]; door.by = "name" } else { begin_() } }
 on quit { report("stopped"); player.close(); music.close() }
@@ -10,6 +11,10 @@ every 1 {
     if player_ != none { idle += 1; if now() - player_.told > 10 and player.length > 0 { report(player.paused ? "paused" : "playing") } }
     if remark != none and now() - remark.at > 4 { remark = none }
 }
+/// A film has the whole screen, lying on its side; when it ends the phone is as it was.
+every 0.25 { lies_() }
+on active { side_ = ""; lies_() }
+func lies_() { let on = player_ != none and pick == none; let s = on ? "wide" : ""; if s != side_ { side_ = s; try board.ask("screen", [side: s, bare: on]) } }
 func oops(e) { remark = [text: t(str(e)), at: now()] }
 func thumbs() { return floor((win.width - 32 - 24) / 3) }
 func low_() { return app.bottom + 74 + (queue_.empty ? 0 : 66) }
